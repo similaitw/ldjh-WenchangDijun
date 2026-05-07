@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文昌君光明殿 - 管理後台</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap');
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: #f3f4f6; }
+    </style>
+</head>
+<body class="p-6 text-gray-800">
+    <div class="max-w-4xl mx-auto bg-white rounded-xl shadow-lg overflow-hidden">
+        <div class="bg-red-800 text-white p-6 relative">
+            <a href="index.html" class="absolute top-6 right-6 text-red-200 hover:text-white underline text-sm">返回抽籤首頁</a>
+            <h1 class="text-2xl font-bold">⛩️ 文昌君光明殿 - 籤筒管理後台</h1>
+            <p class="text-red-200 mt-2">設定學生的抽籤名單與專屬語錄</p>
+        </div>
+
+        <div class="p-6 grid grid-cols-1 md:grid-cols-3 gap-8">
+            <!-- 新增表單 -->
+            <div class="md:col-span-1 bg-gray-50 p-4 rounded-lg border border-gray-200 h-fit">
+                <h2 class="text-xl font-bold mb-4 border-b pb-2">新增 / 修改名單</h2>
+                <form id="add-form" class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">學生姓名</label>
+                        <input type="text" id="student-name" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-red-500 focus:ring-red-500 p-2 border" placeholder="例如：王小明">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">名單類型</label>
+                        <select id="list-type" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-red-500 focus:ring-red-500 p-2 border">
+                            <option value="whitelist">🟢 白名單 (超級大吉)</option>
+                            <option value="blacklist">🔴 黑名單 (大凶警示)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">專屬語錄 (選填)</label>
+                        <textarea id="custom-message" rows="3" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-red-500 focus:ring-red-500 p-2 border" placeholder="不填則使用系統預設語錄..."></textarea>
+                    </div>
+                    <button type="submit" class="w-full bg-red-700 text-white font-bold py-2 px-4 rounded hover:bg-red-800 transition shadow-sm hover:shadow-md">
+                        儲存設定
+                    </button>
+                </form>
+            </div>
+
+            <!-- 名單列表 -->
+            <div class="md:col-span-2">
+                <h2 class="text-xl font-bold mb-4 border-b pb-2 flex justify-between items-center">
+                    <span>目前雲端名單</span>
+                    <span id="loading-indicator" class="text-sm text-gray-500 animate-pulse">連線載入中...</span>
+                </h2>
+                
+                <div class="overflow-x-auto rounded-lg border border-gray-200 shadow-sm">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">姓名</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">類型</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">專屬語錄</th>
+                                <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="student-list" class="bg-white divide-y divide-gray-200">
+                            <!-- JS 動態插入 -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 提示框 -->
+    <div id="toast" class="fixed bottom-4 right-4 bg-gray-800 text-white px-6 py-3 rounded-lg shadow-xl transform transition-transform translate-y-full opacity-0 duration-300 z-50">
+        儲存成功！
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.1/firebase-app.js";
+        import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.11.1/firebase-firestore.js";
+
+        // Firebase Configuration provided by user
+        const firebaseConfig = {
+            apiKey: "AIzaSyDOLFDqDjhtI0BoQq4rXV2DOm0vqbc4k44",
+            authDomain: "ldjh-wenchangdijun.firebaseapp.com",
+            projectId: "ldjh-wenchangdijun",
+            storageBucket: "ldjh-wenchangdijun.firebasestorage.app",
+            messagingSenderId: "344156492520",
+            appId: "1:344156492520:web:27b21f46e552f9d9e26f5d"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        const addForm = document.getElementById('add-form');
+        const studentList = document.getElementById('student-list');
+        const loadingIndicator = document.getElementById('loading-indicator');
+
+        function showToast(msg) {
+            const t = document.getElementById('toast');
+            t.innerText = msg;
+            t.classList.remove('translate-y-full', 'opacity-0');
+            setTimeout(() => {
+                t.classList.add('translate-y-full', 'opacity-0');
+            }, 3000);
+        }
+
+        // 即時監聽 Firestore 資料變更
+        onSnapshot(collection(db, "students"), (snapshot) => {
+            studentList.innerHTML = '';
+            loadingIndicator.style.display = 'none';
+
+            if (snapshot.empty) {
+                studentList.innerHTML = '<tr><td colspan="4" class="px-6 py-4 text-center text-gray-500">雲端尚無名單資料</td></tr>';
+                return;
+            }
+
+            snapshot.forEach((docSnap) => {
+                const data = docSnap.data();
+                const name = docSnap.id;
+                
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-gray-50 transition";
+                
+                const typeBadge = data.type === 'whitelist' 
+                    ? '<span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800 border border-green-200">🟢 白名單</span>'
+                    : '<span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-red-100 text-red-800 border border-red-200">🔴 黑名單</span>';
+                
+                const messageText = data.message ? data.message : '<span class="text-gray-400 italic">無 (由系統隨機產生)</span>';
+
+                tr.innerHTML = `
+                    <td class="px-6 py-4 whitespace-nowrap font-bold text-gray-900">${name}</td>
+                    <td class="px-6 py-4 whitespace-nowrap">${typeBadge}</td>
+                    <td class="px-6 py-4 text-sm text-gray-600 max-w-[200px] truncate" title="${data.message || ''}">${messageText}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                        <button class="delete-btn text-red-600 hover:text-red-900 bg-red-50 hover:bg-red-100 px-3 py-1 rounded transition" data-name="${name}">移除</button>
+                    </td>
+                `;
+                studentList.appendChild(tr);
+            });
+
+            // 綁定刪除按鈕
+            document.querySelectorAll('.delete-btn').forEach(btn => {
+                btn.addEventListener('click', async (e) => {
+                    const name = e.target.getAttribute('data-name');
+                    if(confirm(`確定要將「${name}」從名單中移除嗎？`)) {
+                        try {
+                            await deleteDoc(doc(db, "students", name));
+                            showToast(`已移除 ${name}`);
+                        } catch (err) {
+                            console.error(err);
+                            alert("刪除失敗，請確認 Firebase 規則設定！");
+                        }
+                    }
+                });
+            });
+        }, (error) => {
+            console.error("連線到 Firebase 發生錯誤:", error);
+            loadingIndicator.innerText = "連線失敗";
+            loadingIndicator.className = "text-sm text-red-500";
+            alert("無法讀取資料庫！\n請確定您的 Firebase Firestore 資料庫已建立，並且「安全規則 (Rules)」設定為允許讀寫。\n測試模式規則: allow read, write: if true;");
+        });
+
+        // 提交表單：新增或覆蓋名單
+        addForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const name = document.getElementById('student-name').value.trim();
+            const type = document.getElementById('list-type').value;
+            const message = document.getElementById('custom-message').value.trim();
+
+            if (!name) return;
+            
+            const submitBtn = addForm.querySelector('button[type="submit"]');
+            submitBtn.disabled = true;
+            submitBtn.innerText = "儲存中...";
+
+            try {
+                // 使用 name 作為 Document ID
+                await setDoc(doc(db, "students", name), {
+                    type: type,
+                    message: message || null,
+                    updatedAt: new Date()
+                });
+                showToast(`已成功儲存「${name}」的設定！`);
+                
+                // 重設表單，但保留類型選擇，方便連續新增
+                document.getElementById('student-name').value = '';
+                document.getElementById('custom-message').value = '';
+                document.getElementById('student-name').focus();
+            } catch (error) {
+                console.error("寫入錯誤: ", error);
+                alert("儲存失敗！\n請確定您的 Firebase Firestore 資料庫已建立，並且「安全規則 (Rules)」設定為允許讀寫。");
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.innerText = "儲存設定";
+            }
+        });
+    </script>
+</body>
+</html>
